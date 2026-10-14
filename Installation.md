@@ -2,8 +2,9 @@
 
 Runnero is installed with **Docker Compose** — the only supported
 installation method. The stack is a single `supervisor` service that
-builds from the repository's `Dockerfile.supervisor` (multi-arch, native
-ARM64 and AMD64), persists state in the `supervisor-data` named volume,
+runs the published multi-arch image from GHCR
+(`ghcr.io/noosxe/runnero-supervisor`, native ARM64 and AMD64), persists
+state in the `supervisor-data` named volume,
 and spawns ephemeral runner containers through the host Docker daemon.
 
 ## Prerequisites
@@ -11,30 +12,90 @@ and spawns ephemeral runner containers through the host Docker daemon.
 - **Docker Engine** with the **Compose v2** plugin (`docker compose`)
 - A host you are willing to grant the supervisor access to the Docker
   daemon of (see [Security](#security) — this is root-equivalent access)
-- `git`, to clone this repository
 - `openssl`, to generate the encryption key (any equivalent works)
 
-## 1. Clone the repository
+## 1. Create a project directory and `docker-compose.yml`
 
-```bash
-git clone https://github.com/noosxe/runnero.git
-cd runnero
+Pick a directory on the Docker host — e.g. `/opt/runnero` — and create
+`docker-compose.yml` with the following contents:
+
+```yaml
+services:
+  supervisor:
+    # Published multi-arch image (amd64 + arm64). `latest` tracks the newest
+    # release; pin a tag from https://github.com/noosxe/runnero/releases for
+    # reproducible upgrades instead.
+    image: ghcr.io/noosxe/runnero-supervisor:latest
+    container_name: runnero-supervisor
+    restart: unless-stopped
+    ports:
+      - "${SUPERVISOR_PORT:-8090}:8090"
+    environment:
+      # Mandatory: AES-256 master key encrypting credentials at rest. Compose
+      # refuses to boot the stack without it (openssl rand -base64 32).
+      - SUPERVISOR_DB_ENCRYPTION_KEY=${SUPERVISOR_DB_ENCRYPTION_KEY:?set SUPERVISOR_DB_ENCRYPTION_KEY in .env (openssl rand -base64 32)}
+      # Fixed internal container port; host port controlled by SUPERVISOR_PORT
+      - SUPERVISOR_PORT=8090
+      - SUPERVISOR_LOG_LEVEL=${SUPERVISOR_LOG_LEVEL:-info}
+      - SUPERVISOR_DOCKER_HOST=${SUPERVISOR_DOCKER_HOST:-unix:///var/run/docker.sock}
+      - SUPERVISOR_DATA_DIR=${SUPERVISOR_DATA_DIR:-/data}
+      - SUPERVISOR_BACKUP_INTERVAL_HOURS=${SUPERVISOR_BACKUP_INTERVAL_HOURS:-6}
+      - SUPERVISOR_BACKUP_RETENTION_COUNT=${SUPERVISOR_BACKUP_RETENTION_COUNT:-7}
+      - SUPERVISOR_SECURE_COOKIES=${SUPERVISOR_SECURE_COOKIES:-auto}
+      # Webhook receiver secrets (docs/03 §4): set in .env to enable real-time
+      # autoscaling per provider; leave empty to keep the endpoint disabled
+      - SUPERVISOR_WEBHOOK_GITHUB_SECRET=${SUPERVISOR_WEBHOOK_GITHUB_SECRET:-}
+      - SUPERVISOR_WEBHOOK_GITEA_SECRET=${SUPERVISOR_WEBHOOK_GITEA_SECRET:-}
+      - SUPERVISOR_WEBHOOK_FORGEJO_SECRET=${SUPERVISOR_WEBHOOK_FORGEJO_SECRET:-}
+      # Embedded Tailscale (docs/26): off unless the auth key is set. Outbound-only;
+      # no ports are published and no extra volumes are mounted (state lives in /data).
+      - SUPERVISOR_TAILSCALE_AUTHKEY=${SUPERVISOR_TAILSCALE_AUTHKEY:-}
+      - SUPERVISOR_TAILSCALE_HOSTNAME=${SUPERVISOR_TAILSCALE_HOSTNAME:-runnero}
+      - SUPERVISOR_TAILSCALE_FUNNEL=${SUPERVISOR_TAILSCALE_FUNNEL:-false}
+      - SUPERVISOR_TAILSCALE_UI=${SUPERVISOR_TAILSCALE_UI:-true}
+      - SUPERVISOR_TAILSCALE_UI_PORT=${SUPERVISOR_TAILSCALE_UI_PORT:-8443}
+      - SUPERVISOR_TAILSCALE_STATE_DIR=${SUPERVISOR_TAILSCALE_STATE_DIR:-}
+      # Passkey (WebAuthn) login (docs/34): ships dark unless the RP ID is set
+      - SUPERVISOR_WEBAUTHN_RP_ID=${SUPERVISOR_WEBAUTHN_RP_ID:-}
+      - SUPERVISOR_WEBAUTHN_ORIGINS=${SUPERVISOR_WEBAUTHN_ORIGINS:-}
+    volumes:
+      # Persistent SQLite database, backups, and compressed runner execution logs
+      - supervisor-data:/data
+      # Docker daemon socket to spawn ephemeral runner containers (see Security)
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8090/readyz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # Failures inside start_period (s6 init + migrations) do not count
+      # against retries.
+      start_period: 30s
+
+volumes:
+  supervisor-data:
+    name: supervisor-data
 ```
 
 ## 2. Create the `.env` file
 
 Configuration is read by Compose from a `.env` file next to
-`docker-compose.yml`. The repository ships a fully commented template:
+`docker-compose.yml`. Download the fully commented template from the
+repository and use it as a starting point:
 
 ```bash
-cp .env.example .env
+curl -fsSL -o .env https://raw.githubusercontent.com/noosxe/runnero/main/.env.example
 ```
 
-`.env` is gitignored — never commit it.
+Keep `.env` out of any version control — it holds secrets. The template's
+tail documents a legacy standalone-runner block (`GITHUB_REPOSITORY_URL`,
+`RUNNER_TOKEN`, `RUNNER_*`) that belongs to a different install mode; it is
+safe to ignore here and leave those entries empty.
 
 ### Mandatory configuration
 
-Exactly **one** setting is mandatory for a real deployment:
+Exactly **one** setting is mandatory for a real deployment — the compose
+file above refuses to boot without it:
 
 ```bash
 SUPERVISOR_DB_ENCRYPTION_KEY=<256-bit key>
@@ -51,9 +112,6 @@ encrypts credentials at rest (Git provider tokens, PATs, App private
 keys) in the SQLite database.
 
 > [!WARNING]
-> - The compose file carries a **dev fallback key** so the stack boots
->   without a `.env` for local testing. Never rely on it: the key is
->   public and shipped in the repository.
 > - Set the key **before first boot** and never change it afterwards.
 >   Changing or losing it makes all stored credentials undecryptable
 >   (pools surface `AUTH_DECRYPTION_FAILED`) and renders backup
@@ -79,18 +137,17 @@ The template documents every knob, including log persistence and
 session lifetime settings.
 
 ## 3. Start the stack
-
 ```bash
-docker compose up -d        # builds the image on first run
+docker compose up -d        # pulls the image from GHCR on first run
 ```
 
-or equivalently `make launch`. The first boot builds the supervisor
-image locally (tagged `ghcr.io/noosxe/runnero-supervisor:local`).
-
+If the GHCR package is private, run `docker login ghcr.io` first — public
+packages pull anonymously. Upgrades later: change the `image:` tag in
+`docker-compose.yml`, then `docker compose pull && docker compose up -d`.
 Check health:
 
 ```bash
-docker compose ps                        # or: make status
+docker compose ps
 curl -fsS http://localhost:8090/readyz   # readiness (db + control loop)
 ```
 
@@ -167,7 +224,7 @@ SUPERVISOR_TAILSCALE_AUTHKEY=tskey-auth-...   # enables the integration
 #SUPERVISOR_TAILSCALE_UI_PORT=8443            # must differ from 443 while the funnel is on
 ```
 
-Then `docker compose up -d` (or `make restart`). Boot is **fail-fast** while
+Then `docker compose up -d` (recreates the container with the new env). Boot is **fail-fast** while
 an auth key is set: if enrollment fails (dead key, blocked egress) the
 supervisor refuses to start instead of silently dropping the feature. On
 success the resulting URLs are logged at boot, e.g.:
@@ -271,7 +328,7 @@ repositories.
 SUPERVISOR_WEBHOOK_GITHUB_SECRET=<the webhook secret from step 1>
 ```
 
-Restart the stack (`make restart`) — the `/hooks/github` route only mounts
+Recreate the stack (`docker compose up -d`) — the `/hooks/github` route only mounts
 while a secret is configured. Verify under GitHub → your App → **Advanced**
 (recent deliveries; the `ping` delivery is acknowledged with `200`) and in the
 supervisor logs (`accepted webhook workflow_job event`). A queued job now
@@ -284,23 +341,16 @@ disabled and pools follow the demand-polling fallback instead
 ## Day-2 operations
 | Task | Command |
 | --- | --- |
-| Start / stop / restart | `make launch` / `make stop` / `make restart` |
-| Follow logs | `make logs` |
-| Container status | `make status` |
-| Rebuild image and redeploy | `make rebuild` |
+| Start / stop / restart | `docker compose up -d` / `docker compose down` / `docker compose restart` |
+| Follow logs | `docker compose logs -f supervisor` |
+| Container status | `docker compose ps` |
+| Upgrade to a new release | change the `image:` tag, then `docker compose pull && docker compose up -d` |
 
 All persistent state (SQLite database, rolling snapshot backups — every
 6 h, 7 retained by default — and durable runner/supervisor logs) lives
 in the `supervisor-data` named volume. Backing up that volume plus the
 encryption key is a complete backup.
 
-## Optional: standalone runner (legacy)
-
-The compose file also defines a legacy single-repository static runner
-under the `runner-standalone` profile, which runs *without* the
-supervisor. It requires `GITHUB_REPOSITORY_URL` and `RUNNER_TOKEN` in
-`.env` and is started with `docker compose --profile runner-standalone
-up runner`. The supervisor stack is the supported deployment; prefer it.
 
 ## Security
 
