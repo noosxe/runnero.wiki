@@ -55,7 +55,7 @@ In the admin console, open **Settings → Keys** and click **Generate auth key**
 
 | Setting | Value |
 | --- | --- |
-| Reusable | on |
+| Reusable | on, or off for a single-use key (see below) |
 | Ephemeral | **off** |
 | Tags | `tag:runnero` |
 | Expiration | your choice |
@@ -64,6 +64,12 @@ Copy the key (`<TAILSCALE_AUTH_KEY>`).
 
 > [!NOTE]
 > The node identity is stored in the supervisor's data directory, so the tailnet name and webhook URL stay the same across restarts. An ephemeral node would lose that identity. A reusable key lets the node enroll again after the data directory is wiped.
+
+**Single-use key (safer).** Turn **Reusable** off and set a short **Expiration**. A leaked copy of the key is then useless once the node has used it. This depends on:
+
+- The data directory persisting: the `supervisor-data` volume, or `/var/lib/runnero` ([persist it](Installation-NixOS#impermanence) on a wiped root). The key only enrolls the node; while the node state exists, the supervisor ignores it. If the state is lost, generate a new key.
+- `SUPERVISOR_TAILSCALE_AUTHKEY` staying set after the key is used up or expired, because removing it turns Tailscale off.
+- The node's own key not expiring. Tailscale disables key expiry for tagged devices by default; check the machine on the **Machines** page after it joins.
 
 ## 4. Configure the supervisor
 
@@ -96,6 +102,8 @@ Apply the change:
 
 - Docker Compose: `sudo docker compose up -d`
 - NixOS: `sudo nixos-rebuild switch --flake .#<HOSTNAME>`
+
+If you manage the secret file by hand on NixOS, also run `sudo systemctl restart runnero`: the switch doesn't see changes to the file's contents.
 
 **Check:** the supervisor log contains `tailscale management listener serving` with the URL `https://runnero.<TAILNET_NAME>.ts.net:8443`. With Funnel on, it also contains `tailscale funnel listener serving`.
 

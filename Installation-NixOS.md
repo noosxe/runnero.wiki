@@ -1,10 +1,10 @@
 # Install on NixOS
 
-This page installs the supervisor as a native systemd service with the `services.runnero` NixOS module from the Runnero flake. The flake builds the supervisor from source. Runners still run as Docker containers, and the supervisor pulls their **runner image** (`ghcr.io/noosxe/runnero`) from GHCR; nothing is built locally for runners.
+This page installs the supervisor as a native systemd service with the `services.runnero` NixOS module from the Runnero flake. The flake builds the supervisor from source. Runners still run as Docker containers, and the supervisor pulls their **runner image** (`ghcr.io/noosxe/runnero`) from GHCR; nothing is built locally for runners. A runner pool's image that is missing from the host is pulled when its first runner starts, so no manual `docker pull` is needed.
 
 ## Prerequisites
 
-- A NixOS host (`x86_64-linux` or `aarch64-linux`) configured with a **flake**. The module is tested against `nixpkgs-unstable`, which the Runnero flake pins.
+- A NixOS host (`x86_64-linux` or `aarch64-linux`) configured with a **flake**. The module is tested against `nixpkgs-unstable`. The supervisor is built from your `nixpkgs` (step 1), which must provide Go 1.27.4 or newer: an up-to-date `nixos-26.05` or `nixos-unstable` does, `nixos-25.11` does not. If your `flake.lock` has an older revision of `nixpkgs`, run `nix flake update nixpkgs`.
 - **Docker** on the host. The module requires `virtualisation.docker.enable = true` (step 2). Podman is not supported.
 - Your **encryption key** from [Encryption key](Encryption-Key).
 - A way to put a secret file on the host outside the Nix store. This page shows [sops-nix](https://github.com/Mic92/sops-nix) and a manual alternative.
@@ -16,6 +16,8 @@ This page installs the supervisor as a native systemd service with the `services
 | `<HOSTNAME>` | The name of your `nixosConfigurations` entry |
 | `<ENCRYPTION_KEY>` | The key from [Encryption key](Encryption-Key) |
 | `<HOST>` | The hostname or IP address of the NixOS host |
+| `<USER>` | Your SSH user on the NixOS host |
+| `<TAILNET_NAME>` | Your tailnet's DNS name, see [Tailscale](Tailscale) |
 
 ## 1. Add the Runnero flake input
 
@@ -26,6 +28,7 @@ In the `flake.nix` of your host configuration, add the `runnero` input and its m
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     runnero.url = "github:noosxe/runnero";
+    runnero.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs = { nixpkgs, runnero, ... }: {
@@ -74,10 +77,11 @@ Choose **one** of the two options below.
 
 ### Option A: sops-nix (recommended)
 
-1. Set up sops-nix with an age or GPG key, following the [sops-nix README](https://github.com/Mic92/sops-nix). Add its input and module to `flake.nix`:
+1. Set up sops-nix following the [sops-nix README](https://github.com/Mic92/sops-nix). Add its input and module to `flake.nix`:
 
    ```nix
    inputs.sops-nix.url = "github:Mic92/sops-nix";
+   inputs.sops-nix.inputs.nixpkgs.follows = "nixpkgs";
    ```
 
    ```nix
@@ -89,6 +93,14 @@ Choose **one** of the two options below.
    ```
 
    Also add `sops-nix` to the `outputs = { nixpkgs, runnero, sops-nix, ... }:` arguments.
+
+   The host needs a private key to decrypt the secrets file, and the file must be encrypted to it. Choose one:
+
+   - **SSH host key (default):** with `services.openssh.enable = true`, sops-nix uses the host's Ed25519 SSH key.
+   - **age key file:** set `sops.age.keyFile = "/var/lib/sops-nix/key.txt";` and put the key there.
+
+   > [!IMPORTANT]
+   > The key must survive reboots. On a host with a tmpfs or otherwise wiped root, `/etc/ssh` and `/var/lib/sops-nix` are often not persisted, and then the secrets cannot be decrypted. Persist the key and make it available early in boot: see the impermanence note in the [sops-nix README](https://github.com/Mic92/sops-nix#setting-a-users-password).
 
 2. Create the encrypted secrets file and add the key:
 
@@ -109,28 +121,35 @@ Choose **one** of the two options below.
    ```nix
    { config, ... }:
    {
-     sops.defaultSopsFile = ./secrets/runnero.yaml;
+     sops.secrets.runnero-db-key.sopsFile = ./secrets/runnero.yaml;
 
-     sops.secrets.runnero-db-key.restartUnits = [ "runnero.service" ];
-
-     sops.templates."runnero.env".content = ''
-       SUPERVISOR_DB_ENCRYPTION_KEY=${config.sops.placeholder.runnero-db-key}
-     '';
+     sops.templates."runnero.env" = {
+       content = ''
+         SUPERVISOR_DB_ENCRYPTION_KEY=${config.sops.placeholder.runnero-db-key}
+       '';
+       restartUnits = [ "runnero.service" ];
+     };
 
      services.runnero.environmentFile = config.sops.templates."runnero.env".path;
    }
    ```
 
-   To add another secret later, add a `sops.secrets.<name>` entry and one more `SUPERVISOR_…=${config.sops.placeholder.<name>}` line to the template.
+   To add another secret later, add a `sops.secrets.<name>.sopsFile` entry and one more `SUPERVISOR_…=${config.sops.placeholder.<name>}` line to the template. `restartUnits` on the template restarts the service when any of its secrets changes.
 
 ### Option B: a file you manage by hand
 
-1. Create the file as root with mode `0600`:
+1. Create the file as root with mode `0600`, then open it in an editor:
 
    ```bash
    sudo install -d -m 700 /etc/runnero
    sudo install -m 600 /dev/null /etc/runnero/runnero.env
-   echo 'SUPERVISOR_DB_ENCRYPTION_KEY=<ENCRYPTION_KEY>' | sudo tee /etc/runnero/runnero.env > /dev/null
+   sudoedit /etc/runnero/runnero.env
+   ```
+
+   Add this line and save. Typing the key in the editor keeps it out of your shell history:
+
+   ```
+   SUPERVISOR_DB_ENCRYPTION_KEY=<ENCRYPTION_KEY>
    ```
 
    **Check:** `sudo ls -l /etc/runnero/runnero.env` shows `-rw------- 1 root root`.
@@ -143,6 +162,8 @@ Choose **one** of the two options below.
    }
    ```
 
+`nixos-rebuild switch` doesn't see changes to the file's contents. Once the service is installed, run `sudo systemctl restart runnero` after changing the file by hand.
+
 ## 4. Configure the service
 
 Add to `configuration.nix`:
@@ -151,7 +172,6 @@ Add to `configuration.nix`:
 {
   services.runnero = {
     enable = true;
-    openFirewall = true; # open the Web UI port to other hosts
     settings = {
       port = 8090;
       log-level = "info";
@@ -159,6 +179,8 @@ Add to `configuration.nix`:
   };
 }
 ```
+
+The Web UI port stays closed to other hosts: `openFirewall` is off by default. Reach the UI over your tailnet with [Tailscale](Tailscale), or over an SSH tunnel (see [Next](#next)).
 
 `services.runnero` options:
 
@@ -177,12 +199,32 @@ Typed `settings` keys (any other key from [Configuration](Configuration) is acce
 | `port` | `8090` | Web UI and API port. A port below 1024 grants the service `CAP_NET_BIND_SERVICE`. |
 | `log-level` | `"info"` | `debug`, `info`, `warn` or `error`. |
 | `docker-host` | `"unix:///run/docker.sock"` | Docker Engine endpoint. |
+| `shutdown-mode` | `"detach"` | What stopping the service does to runners: `detach` leaves them running, `drain` removes them. |
 | `data-dir` | `"/var/lib/runnero"` | Read-only. The data directory is fixed. |
 
 > [!WARNING]
-> Never put secrets in `settings`: the rendered file is world-readable in the Nix store. The module refuses to build when `settings` contains `db-encryption-key`, `webhook-github-secret` or `tailscale-auth-key`. Put them in the secret environment file from step 3.
+> Never put secrets in `settings`: the rendered file is world-readable in the Nix store. The module refuses to build when `settings` contains `db-encryption-key`, `webhook-github-secret`, `webhook-gitea-secret`, `webhook-forgejo-secret` or `tailscale-auth-key`. Put them in the secret environment file from step 3.
+
+### Impermanence
+
+On a host with a wiped root, `/var/lib/runnero` (database, backups, logs and Tailscale identity) must persist. With [impermanence](https://github.com/nix-community/impermanence), replace `/persist` with your persistent storage path:
+
+```nix
+{
+  environment.persistence."/persist".directories = [
+    {
+      directory = "/var/lib/runnero";
+      user = "runnero";
+      group = "runnero";
+      mode = "0750";
+    }
+  ];
+}
+```
 
 ## 5. Build and switch
+
+Moving from Docker Compose? [Copy your data](#moving-from-docker-compose) before this step.
 
 ```bash
 sudo nixos-rebuild switch --flake .#<HOSTNAME>
@@ -201,7 +243,14 @@ curl -fsS http://localhost:8090/readyz
 
 ## Next
 
-Open `http://<HOST>:8090/` and create the administrator account: [First login](First-Login).
+Create the administrator account ([First login](First-Login)) through one of these, not over plain HTTP across the network:
+
+- **Tailnet:** set up [Tailscale](Tailscale), then open `https://runnero.<TAILNET_NAME>.ts.net:8443/`.
+- **SSH tunnel:** run this on your own computer, then open `http://localhost:8090/`:
+
+  ```bash
+  ssh -L 8090:localhost:8090 <USER>@<HOST>
+  ```
 
 ---
 
@@ -218,7 +267,7 @@ Open `http://<HOST>:8090/` and create the administrator account: [First login](F
 `runnero-admin` runs a `runnero-supervisor` subcommand as the `runnero` user with the service's config and secret environment file. It must be run as root.
 
 > [!NOTE]
-> `nixos-rebuild switch` restarts the service whenever the package or `settings` change. A restart fails jobs that are running on this host at that moment. To restart at a time you choose, set `systemd.services.runnero.restartIfChanged = false;` and run `sudo systemctl restart runnero` yourself.
+> `nixos-rebuild switch` restarts the service whenever the package or `settings` change. With the default `shutdown-mode` (`detach`), runners and their jobs keep running, and the supervisor picks them up when it starts again. This covers restarts of the supervisor only: a reboot stops the runners, and so does a switch that restarts Docker (for example after a `nixpkgs` update), unless Docker's `live-restore` is on. To take the host out of service, set `services.runnero.settings.shutdown-mode = "drain";`, switch, then run `sudo systemctl stop runnero`: idle runners are removed, and busy ones get up to 300 seconds (by default) to finish before they are terminated.
 
 ### Upgrade
 
@@ -227,7 +276,9 @@ nix flake update runnero
 sudo nixos-rebuild switch --flake .#<HOSTNAME>
 ```
 
-**Check:** `sudo runnero-admin version` prints the new version.
+**Check:** `nix flake metadata . | grep 'github:noosxe/runnero'` shows the new revision of `runnero` and its date, and `systemctl status runnero` shows `active (running)`. The version that `sudo runnero-admin version` prints changes only with a new release.
+
+If `runnero.url` names a release tag, change the tag there before running these commands.
 
 ### Backups
 
@@ -237,3 +288,33 @@ State lives in `/var/lib/runnero`, owned by the `runnero` system user with mode 
 2. the encryption key, stored separately (see [Encryption key](Encryption-Key)).
 
 The restore procedure is in [docs/backup-and-recovery.md](https://github.com/noosxe/runnero/blob/main/docs/backup-and-recovery.md).
+
+## Moving from Docker Compose
+
+Copy the contents of the `supervisor-data` volume into the data directory **before the service first starts**. Without the Tailscale state, the host joins your tailnet as a new machine, `runnero-1`, and the webhook URL changes. The steps assume the Compose stack runs on the same host.
+
+Do steps 1 to 4 first, using the **same encryption key** as in your Docker Compose `.env` and carrying over its other secrets and settings.
+
+The destination must be empty. If the service has already started once, stop it and move the directory's contents aside, so that its database journal is not mixed with the copied database.
+
+1. Stop the Compose stack. The volume is kept:
+
+   ```bash
+   cd /opt/runnero && sudo docker compose down
+   ```
+
+2. Copy the volume's contents. Keep the `/.` at the end of the source path: it also gives the data directory the container user as its owner. With impermanence, use `/persist/var/lib/runnero` as the destination in both commands:
+
+   ```bash
+   sudo mkdir -p /var/lib/runnero
+   ```
+
+   ```bash
+   vol=$(sudo docker volume inspect -f '{{.Mountpoint}}' supervisor-data) && [ -n "$vol" ] && sudo cp -a "$vol/." /var/lib/runnero/
+   ```
+
+   If this prints an error, stop and fix it before you continue.
+
+3. Continue with step 5. At service start, systemd sees that the data directory is not owned by `runnero` and changes the ownership of everything in it.
+
+**Check** (after step 5): `sudo ls -ln /var/lib/runnero` shows the files with the user ID that `id -u runnero` prints. If they still have another owner (for example, you copied them another way), run `sudo chown -R runnero:runnero /var/lib/runnero` and `sudo systemctl restart runnero`.

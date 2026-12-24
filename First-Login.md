@@ -10,14 +10,17 @@ This page creates the administrator account in the Web UI. It is the same for bo
 
 | Placeholder | Value |
 | --- | --- |
-| `<HOST>` | The hostname or IP address of the supervisor host |
+| `<HOST>` | Docker Compose only: the hostname or IP address of the supervisor host |
+| `<TAILNET_NAME>` | NixOS with [Tailscale](Tailscale): your tailnet's DNS name |
 | `<ADMIN_USERNAME>` | The administrator username you choose |
 | `<HOSTNAME>` | NixOS only: the name of your `nixosConfigurations` entry |
 | `<WEBAUTHN_RP_ID>` | Optional: the hostname you serve the Web UI under for passkey login |
 
 ## Steps
 
-1. Open `http://<HOST>:8090/` in a browser.
+1. Open the Web UI in a browser:
+   - Docker Compose: `http://<HOST>:8090/`
+   - NixOS: `https://runnero.<TAILNET_NAME>.ts.net:8443/`, or `http://localhost:8090/` through the [SSH tunnel](Installation-NixOS#next)
 
    **Check:** the page shows **System Onboarding** with the steps **Admin**, **Git Auth**, **Safeguards**, **Initial Pool** and **Review**.
 

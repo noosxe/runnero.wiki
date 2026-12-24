@@ -95,6 +95,8 @@ Skip this step if you do not use webhooks.
    - Docker Compose: `sudo docker compose up -d`
    - NixOS: `sudo nixos-rebuild switch --flake .#<HOSTNAME>`
 
+   If you manage the secret file by hand on NixOS, also run `sudo systemctl restart runnero`: the switch doesn't see changes to the file's contents.
+
 3. On GitHub, open the App's settings, then **Advanced → Recent Deliveries**. Open the `ping` delivery and click **Redeliver**.
 
 **Check:** the redelivered `ping` shows response code `200`. A `405` means the secret is not set yet; a `401` means the secret on GitHub and in the supervisor differ.
