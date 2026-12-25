@@ -27,7 +27,7 @@ In the `flake.nix` of your host configuration, add the `runnero` input and its m
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    runnero.url = "github:noosxe/runnero";
+    runnero.url = "github:noosxe/runnero/v1.0.0-rc.2";
     runnero.inputs.nixpkgs.follows = "nixpkgs";
   };
 
@@ -44,7 +44,7 @@ In the `flake.nix` of your host configuration, add the `runnero` input and its m
 ```
 
 > [!NOTE]
-> `github:noosxe/runnero` follows the `main` branch, because no release tag contains the NixOS module yet. Your `flake.lock` pins the exact revision. This page will switch to a release tag once one ships with the module.
+> The URL pins a release tag, and your `flake.lock` records the exact revision. To move to a newer release, see [Upgrade](#upgrade).
 
 **Check:** `nix flake lock` succeeds and `flake.lock` contains a `runnero` node.
 
@@ -267,18 +267,26 @@ Create the administrator account ([First login](First-Login)) through one of the
 `runnero-admin` runs a `runnero-supervisor` subcommand as the `runnero` user with the service's config and secret environment file. It must be run as root.
 
 > [!NOTE]
-> `nixos-rebuild switch` restarts the service whenever the package or `settings` change. With the default `shutdown-mode` (`detach`), runners and their jobs keep running, and the supervisor picks them up when it starts again. This covers restarts of the supervisor only: a reboot stops the runners, and so does a switch that restarts Docker (for example after a `nixpkgs` update), unless Docker's `live-restore` is on. To take the host out of service, set `services.runnero.settings.shutdown-mode = "drain";`, switch, then run `sudo systemctl stop runnero`: idle runners are removed, and busy ones get up to 300 seconds (by default) to finish before they are terminated.
+> `nixos-rebuild switch` restarts the service whenever the package or `settings` change. With the default `shutdown-mode` (`detach`), runners and their jobs keep running, and the supervisor picks them up when it starts again. This covers restarts of the supervisor only: a reboot stops the runners, and so does a switch that restarts Docker (for example after a `nixpkgs` update), unless Docker's `live-restore` is on. To take the host out of service, set `services.runnero.settings.shutdown-mode = "drain";`, switch, and wait until `curl -fsS http://localhost:8090/readyz` answers (use your `port`); a supervisor that is stopped while it is still starting removes no runners. Then run `sudo systemctl stop runnero`: idle runners are removed, and busy ones get up to 300 seconds (by default) to finish before they are terminated. `sudo docker ps -a --filter label=com.runnero.managed=true` then lists no containers.
 
 ### Upgrade
 
-```bash
-nix flake update runnero
-sudo nixos-rebuild switch --flake .#<HOSTNAME>
-```
+1. Pick a tag from the [releases page](https://github.com/noosxe/runnero/releases).
+2. Change the tag in `runnero.url` in `flake.nix` to that tag. If the URL has no tag, add it.
+3. Update the lock, pull the runner image and switch. The second command pulls the default runner image; if your runner pools use another tag that moves, such as their own `latest`, pull that too.
 
-**Check:** `nix flake metadata . | grep 'github:noosxe/runnero'` shows the new revision of `runnero` and its date, and `systemctl status runnero` shows `active (running)`. The version that `sudo runnero-admin version` prints changes only with a new release.
+   ```bash
+   nix flake update runnero
+   sudo docker pull ghcr.io/noosxe/runnero:latest
+   sudo nixos-rebuild switch --flake .#<HOSTNAME>
+   ```
 
-If `runnero.url` names a release tag, change the tag there before running these commands.
+**Check:** `sudo runnero-admin version` prints the new tag, and `systemctl status runnero` shows `active (running)`.
+
+Upgrading the supervisor does not update a runner image that is already on the host, not even with the `latest` tag; step 3 pulls it.
+
+- Idle runners that were already running keep the old image until they have run a job. To replace them now, open the pool's page and choose **Terminate** in the menu of each idle runner.
+- A pool whose **Runner Image** names a version tag stays on that version, and **Check for Updates** reports it as up to date. Click **Edit Configuration**, change **Runner Image** to the new tag and save; its idle runners are then replaced.
 
 ### Backups
 
@@ -287,7 +295,7 @@ State lives in `/var/lib/runnero`, owned by the `runnero` system user with mode 
 1. a copy of `/var/lib/runnero`, and
 2. the encryption key, stored separately (see [Encryption key](Encryption-Key)).
 
-The restore procedure is in [docs/backup-and-recovery.md](https://github.com/noosxe/runnero/blob/main/docs/backup-and-recovery.md).
+The restore procedure is in [docs/backup-and-recovery.md](https://github.com/noosxe/runnero/blob/v1.0.0-rc.2/docs/backup-and-recovery.md).
 
 ## Moving from Docker Compose
 

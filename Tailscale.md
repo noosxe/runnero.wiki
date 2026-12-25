@@ -119,7 +119,7 @@ Your webhook URL is `https://runnero.<TAILNET_NAME>.ts.net/hooks/github`. You us
 ## Troubleshooting
 
 - **The supervisor does not start after step 5.** While an auth key is set, the supervisor stops with an error if it cannot join the tailnet (expired or revoked key, blocked outbound traffic). Read the log, fix the key or the network, and apply again.
-- **The log warns `tailscale funnel enabled but no webhook secrets configured`.** Funnel is on but `SUPERVISOR_WEBHOOK_GITHUB_SECRET` is not set yet. That is expected until you finish [GitHub App, step 4](GitHub-App#5-enable-webhook-delivery).
+- **The log warns `tailscale funnel enabled but no webhook secrets configured`.** Funnel is on but `SUPERVISOR_WEBHOOK_GITHUB_SECRET` is not set yet. That is expected until you finish [GitHub App, step 5](GitHub-App#5-enable-webhook-delivery).
 
 ## Notes
 

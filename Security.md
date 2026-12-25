@@ -15,9 +15,9 @@ The supervisor starts and removes runner containers through the host's Docker En
 2. Check **Enable Docker-in-Docker socket access** on a runner pool only when its workflows need Docker, for example to build images. It gives those workflows the same root-equivalent access.
 3. To narrow the supervisor's own Docker access, put a socket proxy in front of the engine. Set `SUPERVISOR_DOCKER_HOST` (NixOS: `settings.docker-host`) to the proxy's `tcp://` address. See [Configuration](Configuration#core).
 4. Keep the encryption key out of the data directory and its backups: [Encryption key](Encryption-Key).
-5. Do not publish the Web UI port to the internet. Use the tailnet UI from [Tailscale](Tailscale) or a TLS reverse proxy ([docs/10](https://github.com/noosxe/runnero/blob/v1.0.0-rc.1/docs/10-reverse-proxy-tls.md)).
+5. Do not publish the Web UI port to the internet. Use the tailnet UI from [Tailscale](Tailscale) or a TLS reverse proxy ([docs/10](https://github.com/noosxe/runnero/blob/v1.0.0-rc.2/docs/10-reverse-proxy-tls.md)).
 
 ## Further reading
 
 - [README security notes](https://github.com/noosxe/runnero#-security-notes)
-- [docs/05 §4: Docker socket isolation](https://github.com/noosxe/runnero/blob/v1.0.0-rc.1/docs/05-security-and-isolation.md#4-docker-socket-isolation-dood-safety)
+- [docs/05 §4: Docker socket isolation](https://github.com/noosxe/runnero/blob/v1.0.0-rc.2/docs/05-security-and-isolation.md#4-docker-socket-isolation-dood-safety)

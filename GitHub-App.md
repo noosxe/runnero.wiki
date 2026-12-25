@@ -5,7 +5,7 @@ This page connects the supervisor to GitHub with a GitHub App you own. The super
 ## Prerequisites
 
 - The administrator account exists: [First login](First-Login).
-- For webhooks: a public HTTPS URL that reaches the supervisor. The simplest is Funnel from [Tailscale](Tailscale); a reverse proxy also works ([docs/10](https://github.com/noosxe/runnero/blob/v1.0.0-rc.1/docs/10-reverse-proxy-tls.md)). Without webhooks, see [Without webhooks](#without-webhooks).
+- For webhooks: a public HTTPS URL that reaches the supervisor. The simplest is Funnel from [Tailscale](Tailscale); a reverse proxy also works ([docs/10](https://github.com/noosxe/runnero/blob/v1.0.0-rc.2/docs/10-reverse-proxy-tls.md)). Without webhooks, see [Without webhooks](#without-webhooks).
 - Owner or admin rights on the GitHub account or organization whose repositories the runners will serve.
 - `openssl`, to generate the webhook secret.
 

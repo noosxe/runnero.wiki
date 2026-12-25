@@ -24,7 +24,7 @@ Precedence, highest first: command-line flags, then environment variables, then 
 | Environment variable | NixOS `settings` key | Default | Purpose |
 | --- | --- | --- | --- |
 | `SUPERVISOR_SECURE_COOKIES` | `secure-cookies` | `auto` | Session cookie `Secure` flag: `auto` (HTTPS requests only), `always` (behind a TLS-terminating reverse proxy), `never` (plain-HTTP LAN). |
-| `SUPERVISOR_TRUSTED_PROXY` | `trusted-proxy` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy. Set `true` only behind one. See [docs/10](https://github.com/noosxe/runnero/blob/v1.0.0-rc.1/docs/10-reverse-proxy-tls.md). |
+| `SUPERVISOR_TRUSTED_PROXY` | `trusted-proxy` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy. Set `true` only behind one. See [docs/10](https://github.com/noosxe/runnero/blob/v1.0.0-rc.2/docs/10-reverse-proxy-tls.md). |
 | `SUPERVISOR_WEBAUTHN_RP_ID` | `webauthn-rp-id` | unset (passkeys off) | Enables passkey login. The hostname the Web UI is served under, e.g. the tailnet UI name. Never an IP address. |
 | `SUPERVISOR_WEBAUTHN_ORIGINS` | `webauthn-origins` | `https://<rp-id>` | Comma-separated allowed origins. Set it when the Web UI uses a port other than 443, e.g. `https://runnero.<TAILNET_NAME>.ts.net:8443`. |
 | `SUPERVISOR_SESSION_IDLE_TIMEOUT` | `session-idle-timeout` | `168h` | Sessions unused this long are signed out. |
@@ -71,3 +71,5 @@ See [Tailscale](Tailscale) for setup.
 | Environment variable | NixOS `settings` key | Default | Purpose |
 | --- | --- | --- | --- |
 | `SUPERVISOR_ENGINE_OWNERSHIP` | `engine-ownership` | `strict` | `strict` never touches runner containers this supervisor did not create. `adopt-all` takes over all Runnero containers on the engine once, e.g. after restoring a wiped data directory; start once with it, then remove it. |
+| `SUPERVISOR_SHUTDOWN_MODE` | `shutdown-mode` | `detach` | What stopping the supervisor does to runners: `detach` leaves them running; `drain` removes idle runners and waits up to 300 seconds (by default) for busy ones before terminating them. With Docker Compose, `drain` also needs a longer `SUPERVISOR_STOP_GRACE_PERIOD`. |
+| `SUPERVISOR_STOP_GRACE_PERIOD` | — | `30s` | Docker Compose only: read by `docker-compose.yml`, not by the supervisor. Time Docker gives the supervisor to stop before it kills it. See [Docker Compose](Installation-Docker-Compose#take-the-host-out-of-service). |

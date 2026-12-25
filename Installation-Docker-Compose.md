@@ -1,6 +1,6 @@
 # Install with Docker Compose
 
-This page installs the supervisor as a single container from the published image `ghcr.io/noosxe/runnero-supervisor:v1.0.0-rc.1` (amd64 and arm64). The supervisor starts runners as sibling containers on the same Docker Engine.
+This page installs the supervisor as a single container from the published image `ghcr.io/noosxe/runnero-supervisor:v1.0.0-rc.2` (amd64 and arm64). The supervisor starts runners as sibling containers on the same Docker Engine.
 
 ## Prerequisites
 
@@ -56,9 +56,11 @@ sudo tee docker-compose.yml > /dev/null <<'EOF'
 services:
   supervisor:
     # Pin a release tag from https://github.com/noosxe/runnero/releases
-    image: ghcr.io/noosxe/runnero-supervisor:v1.0.0-rc.1
+    image: ghcr.io/noosxe/runnero-supervisor:v1.0.0-rc.2
     container_name: runnero-supervisor
     restart: unless-stopped
+    # Time Docker gives the supervisor to stop before it kills it.
+    stop_grace_period: ${SUPERVISOR_STOP_GRACE_PERIOD:-30s}
     ports:
       - "${SUPERVISOR_PORT:-8090}:8090"
     # Passes every setting in .env to the supervisor.
@@ -129,20 +131,49 @@ Run these commands from `/opt/runnero`.
 | Print the supervisor version | `sudo docker compose exec supervisor runnero-supervisor version` |
 
 > [!NOTE]
-> Restarting or recreating the container fails jobs that are running on this host at that moment.
+> By default (`SUPERVISOR_SHUTDOWN_MODE=detach`), stopping, restarting or recreating the supervisor, including with `docker compose down`, leaves runners and their jobs running, and the supervisor picks them up when it starts again. This covers the supervisor only: a reboot or a Docker Engine restart can stop the runners.
+
+### Take the host out of service
+
+`drain` mode removes the runners when the supervisor stops: idle runners at once, and busy ones when they finish or after 300 seconds (by default).
+
+1. Add to `.env`:
+
+   ```bash
+   SUPERVISOR_SHUTDOWN_MODE=drain
+   SUPERVISOR_STOP_GRACE_PERIOD=6m
+   ```
+
+2. Apply the change and wait until the supervisor is healthy, then stop it. A supervisor that is stopped while it is still starting removes no runners.
+
+   ```bash
+   sudo docker compose up -d --wait
+   sudo docker compose down
+   ```
+
+**Check:** `sudo docker ps -a --filter label=com.runnero.managed=true` lists no containers.
 
 ### Upgrade to a new release
 
+> [!IMPORTANT]
+> **From `v1.0.0-rc.1`:** the running `v1.0.0-rc.1` supervisor stops its own way, which can kill busy jobs. Upgrade while no jobs are running. Also add the `stop_grace_period` line from [step 3](#3-create-docker-composeyml) to your `docker-compose.yml`.
+
 1. Pick a tag from the [releases page](https://github.com/noosxe/runnero/releases).
-2. Replace `v1.0.0-rc.1` in the `image:` line of `docker-compose.yml` with that tag.
-3. Pull and recreate:
+2. Change the tag in the `image:` line of `docker-compose.yml` to that tag.
+3. Pull the supervisor image and the runner image, then recreate. The second command pulls the default runner image; if your runner pools use another tag that moves, such as their own `latest`, pull that too.
 
    ```bash
    sudo docker compose pull
+   sudo docker pull ghcr.io/noosxe/runnero:latest
    sudo docker compose up -d
    ```
 
 **Check:** `sudo docker compose exec supervisor runnero-supervisor version` prints the new tag.
+
+After the upgrade:
+
+- Idle runners that were already running keep the old image until they have run a job. To replace them now, open the pool's page and choose **Terminate** in the menu of each idle runner.
+- A pool whose **Runner Image** names a version tag stays on that version, and **Check for Updates** reports it as up to date. Click **Edit Configuration**, change **Runner Image** to the new tag and save; its idle runners are then replaced.
 
 ### Backups
 
@@ -151,4 +182,4 @@ All persistent state lives in the `supervisor-data` volume: the database, automa
 1. a copy of the `supervisor-data` volume, and
 2. the encryption key, stored separately (see [Encryption key](Encryption-Key)).
 
-The restore procedure is in [docs/backup-and-recovery.md](https://github.com/noosxe/runnero/blob/v1.0.0-rc.1/docs/backup-and-recovery.md).
+The restore procedure is in [docs/backup-and-recovery.md](https://github.com/noosxe/runnero/blob/v1.0.0-rc.2/docs/backup-and-recovery.md).
